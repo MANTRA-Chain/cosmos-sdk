@@ -43,6 +43,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 ### BUG FIXES
 
 * (x/auth) [GHSA-m5cv-cwvp-25hg](https://github.com/cosmos/cosmos-sdk/security/advisories/GHSA-m5cv-cwvp-25hg) Reject transactions during `CheckTx` and `ReCheckTx` whose `timeout_height` or `timeout_timestamp` equals the last committed block height or time, preventing expired transactions from filling subsequent blocks without paying fees.
+* (x/authz) [#26588](https://github.com/cosmos/cosmos-sdk/pull/26588) Cap the number of expired grants pruned per `BeginBlocker` call to 200, matching `x/feegrant`'s existing pattern, so a block where many grants expire at once can't cause unbounded work.
 
 ### IMPROVEMENTS
 
