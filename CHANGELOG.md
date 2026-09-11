@@ -48,6 +48,8 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Bug Fixes
 
+* (client/tx) [#26759](https://github.com/cosmos/cosmos-sdk/issues/26759) Populate the multisig bit array in simulation txs so `--gas auto` works for multisig senders.
+
 ### Deprecated
 
 ## [v0.55.2](https://github.com/cosmos/cosmos-sdk/releases/tag/v0.55.2) - 2026-12-05
