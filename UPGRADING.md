@@ -45,6 +45,8 @@ Always read the [App Wiring Changes](#app-wiring-changes) section for more infor
     - [CometBFT v0.39 Updates](#cometbft-v039-updates)
         - [LibP2P](#libp2p)
         - [`AdaptiveSync`](#adaptivesync)
+- [x/auth/vesting (unreleased)](#xauthvesting-unreleased)
+    - [Periodic Vesting Overflow Check](#periodic-vesting-overflow-check)
 
 
 ## Upgrade Checklist
@@ -529,3 +531,9 @@ See the [libp2p page](https://docs.cosmos.network/cometbft/latest/docs/experimen
 `AdaptiveSync` allows a node to run `blocksync` and consensus at the same time for faster recovery behavior. In the default flow, a node starts in `blocksync`, catches up, then switches to consensus. Under sustained load, a node can remain behind and struggle to catch up. With `adaptive_sync` enabled, consensus still works normally, but it can also ingest already available blocks from `blocksync`, allowing nodes to recover more quickly during traffic spikes. `AdaptiveSync` does not change consensus safety or finality rules.
 
 See the [`AdaptiveSync` documentation](https://docs.cosmos.network/cometbft/latest/docs/core/block-sync#adaptivesync) for details.
+
+## x/auth/vesting (unreleased)
+
+### Periodic Vesting Overflow Check
+
+`PeriodicVestingAccount.Validate` now checks for int64 overflow after each period length is added ([#26987](https://github.com/cosmos/cosmos-sdk/pull/26987)). Before, period lengths that summed past 2^64 could wrap back to an end time just after the start time and pass validation, so every coin vested almost at once. `MsgCreatePeriodicVestingAccount` with such periods used to succeed and now fails, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed. Accounts already in state are not touched, but `ValidateGenesis` rejects them, so an exported genesis that contains one fails validation.
