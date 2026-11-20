@@ -44,6 +44,8 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### State Machine Breaking
 
+* (x/auth/vesting) [#26987](https://github.com/cosmos/cosmos-sdk/pull/26987) Check for int64 overflow after each period length in `PeriodicVestingAccount.Validate`, so period lengths that wrap past the start time (e.g. `[MaxInt64, MaxInt64, 3]`) are rejected instead of producing an account that fully vests right after it starts. `MsgCreatePeriodicVestingAccount` txs with such periods now fail.
+
 ### Features
 
 * (crypto/hd) [#26872](https://github.com/cosmos/cosmos-sdk/pull/26872) Add experimental PQHD BIP85/SHAKE256 derivation for ML-DSA-65 account keys from a 24-word mnemonic, pinned to the pre-v1 family-block registry (scheme 201). Coin-type/account/index separation and NFKD passphrases (without whitespace trimming) match PQHD. Earlier unreleased `--bip85` keys, including scheme-3 draft keys, are incompatible; see `UPGRADING.md`.
