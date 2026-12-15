@@ -844,11 +844,11 @@ func (app *BaseApp) endBlock(_ context.Context) (sdk.EndBlock, error) {
 // both txbytes and the decoded tx are passed to RunTx to avoid the state machine encoding the tx and decoding the transaction twice
 // passing the decoded tx to RunTx is optional, it will be decoded if the tx is nil
 func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx) (gInfo sdk.GasInfo, result *sdk.Result, anteEvents []abci.Event, err error) {
-	ctx := app.getContextForTx(mode, txBytes)
 	policy, err := ExecModePolicyFor(mode)
 	if err != nil {
 		return gInfo, nil, nil, err
 	}
+	ctx := app.getContextForTx(mode, txBytes)
 	return app.RunTxWithContext(ctx, policy, mode == execModeSimulate, tx)
 }
 
