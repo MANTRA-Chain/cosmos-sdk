@@ -926,11 +926,12 @@ func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, sim
 		}
 	}
 
+	// msCache branches the state for this tx: for the ante handler first and
+	// then, once its writes are flushed, for the messages.
+	var msCache storetypes.CacheMultiStore
+
 	if app.anteHandler != nil {
-		var (
-			anteCtx sdk.Context
-			msCache storetypes.CacheMultiStore
-		)
+		var anteCtx sdk.Context
 
 		// Branch context before AnteHandler call in case it aborts.
 		// This is required for both CheckTx and DeliverTx.
@@ -973,10 +974,16 @@ func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, sim
 		return gInfo, nil, anteEvents, err
 	}
 
-	// Create a new Context based off of the existing Context with a MultiStore branch
-	// in case message processing fails. At this point, the MultiStore
-	// is a branch of a branch.
-	runMsgCtx, msCache := app.cacheTxContext(ctx, txBytes)
+	// Run the messages on a MultiStore branch in case message processing fails.
+	// At this point, the MultiStore is a branch of a branch. The ante handler's
+	// branch is reused: Write left it empty, which makes it equal to a new one,
+	// and branching every store a second time is not free.
+	var runMsgCtx sdk.Context
+	if msCache != nil {
+		runMsgCtx = ctx.WithMultiStore(msCache)
+	} else {
+		runMsgCtx, msCache = app.cacheTxContext(ctx, txBytes)
+	}
 
 	// Attempt to execute all messages and only update state if all messages pass
 	// and we're in DeliverTx. Note, runMsgs will never return a reference to a
