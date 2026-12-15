@@ -915,7 +915,7 @@ func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, sim
 	}
 
 	msgs := tx.GetMsgs()
-	if !policy.SkipValidateBasic {
+	if !policy.SkipStatelessChecks {
 		if err := validateBasicTxMsgs(msgs); err != nil {
 			return sdk.GasInfo{}, nil, nil, err
 		}

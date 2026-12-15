@@ -103,9 +103,10 @@ const (
 // via RunTxWithContext. It is the mode-independent, plain-data description of
 // what the mechanism should do.
 type ExecModePolicy struct {
-	// SkipValidateBasic skips stateless msg.ValidateBasic before the ante
-	// handler (only enabled on recheck, since it already passed CheckTx).
-	SkipValidateBasic bool
+	// SkipStatelessChecks skips stateless validation (msg.ValidateBasic)
+	// before the ante handler. Only enabled on recheck, since stateless checks
+	// do not change across repeated checks of the same tx.
+	SkipStatelessChecks bool
 
 	// ExecuteMsgs runs the message handlers.
 	ExecuteMsgs bool
@@ -136,7 +137,7 @@ var execModePolicies = map[sdk.ExecMode]ExecModePolicy{
 		MempoolAfterAnte: MempoolActionInsert,
 	},
 	execModeReCheck: {
-		SkipValidateBasic:   true,
+		SkipStatelessChecks: true,
 		MempoolOnAnteFailed: MempoolActionRemove,
 	},
 	execModeSimulate: {
