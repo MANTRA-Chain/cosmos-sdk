@@ -18,14 +18,42 @@ import (
 type ExecMode uint8
 
 // All possible execution modes.
+//
+// The ExecMode stored on a Context tells handlers what the current execution
+// is for. Transactions are only executed in the Check, ReCheck, Simulate,
+// PrepareProposal, ProcessProposal and Finalize modes; the vote-extension modes
+// only tag contexts passed to ExtendVote/VerifyVoteExtension handlers. The
+// authoritative per-mode transaction behaviour lives in BaseApp's policy table
+// (baseapp/exec_mode.go).
 const (
+	// ExecModeCheck is a new transaction being validated for mempool admission
+	// (ABCI CheckTx, type New). The ante handler runs; messages are not
+	// executed.
 	ExecModeCheck ExecMode = iota
+	// ExecModeReCheck is a mempool transaction being re-validated after a
+	// commit (ABCI CheckTx, type Recheck). Like ExecModeCheck, but stateless
+	// validation is skipped and an ante failure evicts the tx from the mempool.
 	ExecModeReCheck
+	// ExecModeSimulate is a dry-run gas estimation. Ante, message and post
+	// handlers all run against a throwaway state branch that is never committed.
 	ExecModeSimulate
+	// ExecModePrepareProposal is a transaction being verified while the proposer
+	// builds a block (ABCI PrepareProposal). The ante handler runs; messages
+	// are not executed.
 	ExecModePrepareProposal
+	// ExecModeProcessProposal is a transaction being verified while validating a
+	// proposed block (ABCI ProcessProposal). Same transaction semantics as
+	// ExecModePrepareProposal.
 	ExecModeProcessProposal
+	// ExecModeVoteExtension tags a Context passed to the ExtendVote handler. No
+	// transaction execution happens in this mode.
 	ExecModeVoteExtension
+	// ExecModeVerifyVoteExtension tags a Context passed to the
+	// VerifyVoteExtension handler. No transaction execution happens in this mode.
 	ExecModeVerifyVoteExtension
+	// ExecModeFinalize is a transaction being executed in a block (ABCI
+	// FinalizeBlock). Ante, message and post handlers run, and state changes are
+	// committed if the transaction succeeds.
 	ExecModeFinalize
 )
 
