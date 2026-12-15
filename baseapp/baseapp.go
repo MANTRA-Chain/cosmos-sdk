@@ -879,12 +879,12 @@ func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, sim
 		}
 	}
 
-	if app.anteHandler != nil {
-		var (
-			anteCtx sdk.Context
-			msCache storetypes.CacheMultiStore
-		)
+	// Branch the state once for the tx. The ante handler runs on the branch and
+	// its writes are flushed before the messages run on it: Write leaves the
+	// branch empty, which makes it equal to a new one.
+	txCtx, msCache := app.cacheTxContext(ctx)
 
+	if app.anteHandler != nil {
 		// Branch context before AnteHandler call in case it aborts.
 		// This is required for both CheckTx and DeliverTx.
 		// Ref: https://github.com/cosmos/cosmos-sdk/issues/2772
@@ -892,8 +892,7 @@ func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, sim
 		// NOTE: Alternatively, we could require that AnteHandler ensures that
 		// writes do not happen if aborted/failed.  This may have some
 		// performance benefits, but it'll be more difficult to get right.
-		anteCtx, msCache = app.cacheTxContext(ctx)
-		anteCtx = anteCtx.WithEventManager(sdk.NewEventManager())
+		anteCtx := txCtx.WithEventManager(sdk.NewEventManager())
 		anteCtx, anteSpan := anteCtx.StartSpan(tracer, "anteHandler")
 		newCtx, err := app.anteHandler(anteCtx, tx, simulate)
 		anteSpan.End()
@@ -933,10 +932,10 @@ func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, sim
 		return gInfo, nil, anteEvents, err
 	}
 
-	// Create a new Context based off of the existing Context with a MultiStore branch
-	// in case message processing fails. At this point, the MultiStore
-	// is a branch of a branch.
-	runMsgCtx, msCache := app.cacheTxContext(ctx)
+	// Create a new Context based off of the existing Context with the tx's
+	// MultiStore branch in case message processing fails. At this point, the
+	// MultiStore is a branch of a branch.
+	runMsgCtx := ctx.WithMultiStore(msCache)
 
 	// Attempt to execute all messages and only update state if all messages pass
 	// and we're in DeliverTx. Note, runMsgs will never return a reference to a
