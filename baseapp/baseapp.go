@@ -1015,10 +1015,12 @@ func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, sim
 	}
 
 	if err == nil {
-		if policy.CommitMsgs {
+		if policy.EnforceBlockGas {
 			// When block gas exceeds, it'll panic and won't commit the cached store.
 			consumeBlockGas()
+		}
 
+		if policy.CommitMsgs {
 			msCache.Write()
 		}
 
