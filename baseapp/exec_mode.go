@@ -1,9 +1,11 @@
 package baseapp
 
 import (
+	"errors"
 	"fmt"
 
 	sdk "github.com/cosmos/cosmos-sdk/types"
+	"github.com/cosmos/cosmos-sdk/types/mempool"
 )
 
 // ExecModePolicy describes the policy that BaseApp applies when executing a
@@ -163,4 +165,21 @@ func ExecModePolicyFor(mode sdk.ExecMode) (ExecModePolicy, error) {
 		return ExecModePolicy{}, fmt.Errorf("unsupported exec mode for transaction execution: %d", mode)
 	}
 	return policy, nil
+}
+
+// execMempoolAction executes a mempool policy action for tx.
+func (app *BaseApp) execMempoolAction(action MempoolAction, ctx sdk.Context, tx sdk.Tx) error {
+	switch action {
+	case MempoolActionNone:
+		return nil
+	case MempoolActionInsert:
+		return app.mempool.Insert(ctx, tx)
+	case MempoolActionRemove:
+		if err := app.mempool.Remove(tx); err != nil && !errors.Is(err, mempool.ErrTxNotFound) {
+			return fmt.Errorf("failed to remove tx from mempool: %w", err)
+		}
+		return nil
+	default:
+		return fmt.Errorf("unknown mempool action: %d", action)
+	}
 }

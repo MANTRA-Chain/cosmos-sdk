@@ -961,10 +961,8 @@ func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, sim
 		gasWanted = ctx.GasMeter().Limit()
 
 		if err != nil {
-			if policy.MempoolOnAnteFailed == MempoolActionRemove {
-				if mempoolErr := app.mempool.Remove(tx); mempoolErr != nil {
-					err = errors.Join(err, mempoolErr)
-				}
+			if mempoolErr := app.execMempoolAction(policy.MempoolOnAnteFailed, ctx, tx); mempoolErr != nil {
+				err = errors.Join(err, mempoolErr)
 			}
 			return gInfo, nil, nil, err
 		}
@@ -973,16 +971,8 @@ func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, sim
 		anteEvents = events.ToABCIEvents()
 	}
 
-	switch policy.MempoolAfterAnte {
-	case MempoolActionInsert:
-		if err := app.mempool.Insert(ctx, tx); err != nil {
-			return gInfo, nil, anteEvents, err
-		}
-	case MempoolActionRemove:
-		if err := app.mempool.Remove(tx); err != nil && !errors.Is(err, mempool.ErrTxNotFound) {
-			return gInfo, nil, anteEvents,
-				fmt.Errorf("failed to remove tx from mempool: %w", err)
-		}
+	if err := app.execMempoolAction(policy.MempoolAfterAnte, ctx, tx); err != nil {
+		return gInfo, nil, anteEvents, err
 	}
 
 	// Create a new Context based off of the existing Context with a MultiStore branch
