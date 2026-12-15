@@ -779,10 +779,30 @@ func (app *BaseApp) endBlock() (sdk.EndBlock, error) {
 // Note, gas execution info is always returned. A reference to a Result is
 // returned if the tx does not run out of gas and if all the messages are valid
 // and execute successfully. An error is returned otherwise.
-// both txbytes and the decoded tx are passed to runTx to avoid the state machine encoding the tx and decoding the transaction twice
-// passing the decoded tx to runTX is optional, it will be decoded if the tx is nil
+// both txbytes and the decoded tx are passed to RunTx to avoid the state machine encoding the tx and decoding the transaction twice
+// passing the decoded tx to RunTx is optional, it will be decoded if the tx is nil
 func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex int, txMultiStore storetypes.MultiStore, incarnationCache map[string]any) (gInfo sdk.GasInfo, result *sdk.Result, anteEvents []abci.Event, err error) {
+	policy, err := ExecModePolicyFor(mode)
+	if err != nil {
+		return gInfo, nil, nil, err
+	}
+
 	ctx := app.getContextForTx(mode, txBytes, txIndex)
+	if incarnationCache != nil {
+		ctx = ctx.WithIncarnationCache(incarnationCache)
+	}
+	if txMultiStore != nil {
+		ctx = ctx.WithMultiStore(txMultiStore)
+	}
+	return app.RunTxWithContext(ctx, policy, mode == execModeSimulate, tx)
+}
+
+// RunTxWithContext executes a transaction against a caller-provided Context,
+// ExecModePolicy and simulate flag. It is the public, mode-agnostic mechanism
+// of RunTx: every mode-specific decision comes from the policy, while context
+// creation (state selection, check/recheck/simulate flags, state isolation) is
+// the caller's responsibility.
+func (app *BaseApp) RunTxWithContext(ctx sdk.Context, policy ExecModePolicy, simulate bool, tx sdk.Tx) (gInfo sdk.GasInfo, result *sdk.Result, anteEvents []abci.Event, err error) {
 	ctx, span := ctx.StartSpan(tracer, "runTx")
 	defer span.End()
 
@@ -791,16 +811,10 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 	// meter, so we initialize upfront.
 	var gasWanted uint64
 
-	if incarnationCache != nil {
-		ctx = ctx.WithIncarnationCache(incarnationCache)
-	}
-	if txMultiStore != nil {
-		ctx = ctx.WithMultiStore(txMultiStore)
-	}
 	ms := ctx.MultiStore()
 
 	// only run the tx if there is block gas remaining
-	if mode == sdk.ExecModeFinalize && ctx.BlockGasMeter().IsOutOfGas() {
+	if policy.EnforceBlockGas && ctx.BlockGasMeter().IsOutOfGas() {
 		return gInfo, nil, nil, errorsmod.Wrap(sdkerrors.ErrOutOfGas, "no block gas left to run tx")
 	}
 
@@ -834,9 +848,11 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 	// NOTE: consumeBlockGas must exist in a separate defer function from the
 	// general deferred recovery function to recover from consumeBlockGas as it'll
 	// be executed first (deferred statements are executed as stack).
-	if mode == execModeFinalize {
+	if policy.EnforceBlockGas {
 		defer consumeBlockGas()
 	}
+
+	txBytes := ctx.TxBytes()
 
 	// if the transaction is not decoded, decode it here
 	if tx == nil {
@@ -848,9 +864,9 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 
 	msgs := tx.GetMsgs()
 
-	// run validate basic if mode != recheck.
+	// run validate basic unless the policy skips it (recheck).
 	// as validate basic is stateless, it is guaranteed to pass recheck, given that its passed checkTx.
-	if mode != execModeReCheck {
+	if !policy.SkipStatelessChecks {
 		if err := validateBasicTxMsgs(msgs); err != nil {
 			return sdk.GasInfo{}, nil, nil, err
 		}
@@ -879,7 +895,7 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 		anteCtx, msCache = app.cacheTxContext(ctx)
 		anteCtx = anteCtx.WithEventManager(sdk.NewEventManager())
 		anteCtx, anteSpan := anteCtx.StartSpan(tracer, "anteHandler")
-		newCtx, err := app.anteHandler(anteCtx, tx, mode == execModeSimulate)
+		newCtx, err := app.anteHandler(anteCtx, tx, simulate)
 		anteSpan.End()
 		if !newCtx.IsZero() {
 			// Restore the parent span without discarding values attached by the
@@ -901,18 +917,10 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 		gasWanted = ctx.GasMeter().Limit()
 
 		if err != nil {
-			if mode == execModeReCheck {
-				// if the ante handler fails on recheck, we want to remove the tx from the mempool
-				errMempool := mempool.RemoveWithReason(ctx, app.mempool, tx, mempool.RemoveReason{
-					Caller: mempool.CallerRunTxRecheck,
-					Error:  err,
-				})
-
-				if errMempool != nil {
-					return gInfo, nil, anteEvents, errors.Join(err, errMempool)
-				}
+			reason := mempool.RemoveReason{Caller: mempool.CallerRunTxRecheck, Error: err}
+			if mempoolErr := app.execMempoolAction(policy.MempoolOnAnteFailed, ctx, tx, reason); mempoolErr != nil {
+				err = errors.Join(err, mempoolErr)
 			}
-
 			return gInfo, nil, nil, err
 		}
 
@@ -920,18 +928,9 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 		anteEvents = events.ToABCIEvents()
 	}
 
-	switch mode {
-	case execModeCheck:
-		err = app.mempool.Insert(ctx, tx)
-		if err != nil {
-			return gInfo, nil, anteEvents, err
-		}
-	case execModeFinalize:
-		reason := mempool.RemoveReason{Caller: mempool.CallerRunTxFinalize}
-		err = mempool.RemoveWithReason(ctx, app.mempool, tx, reason)
-		if err != nil && !errors.Is(err, mempool.ErrTxNotFound) {
-			return gInfo, nil, anteEvents, fmt.Errorf("failed to remove tx from mempool: %w", err)
-		}
+	reason := mempool.RemoveReason{Caller: mempool.CallerRunTxFinalize}
+	if err := app.execMempoolAction(policy.MempoolAfterAnte, ctx, tx, reason); err != nil {
+		return gInfo, nil, anteEvents, err
 	}
 
 	// Create a new Context based off of the existing Context with a MultiStore branch
@@ -944,7 +943,7 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 	// Result if any single message fails or does not have a registered Handler.
 	msgsV2, err := tx.GetMsgsV2()
 	if err == nil {
-		result, err = app.runMsgs(runMsgCtx, msgs, msgsV2, mode)
+		result, err = app.runMsgs(runMsgCtx, msgs, msgsV2, policy)
 	}
 
 	// Run optional postHandlers (should run regardless of the execution result).
@@ -956,7 +955,7 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 		// Note that the state is still preserved.
 		postCtx := runMsgCtx.WithEventManager(sdk.NewEventManager())
 
-		newCtx, errPostHandler := app.postHandler(postCtx, tx, mode == execModeSimulate, err == nil)
+		newCtx, errPostHandler := app.postHandler(postCtx, tx, simulate, err == nil)
 		if errPostHandler != nil {
 			if err == nil {
 				// when the msg was handled successfully, return the post handler error only
@@ -974,10 +973,12 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 	}
 
 	if err == nil {
-		if mode == execModeFinalize {
+		if policy.EnforceBlockGas {
 			// When block gas exceeds, it'll panic and won't commit the cached store.
 			consumeBlockGas()
+		}
 
+		if policy.CommitMsgs {
 			msCache.Write()
 
 			if inst != nil {
@@ -985,7 +986,7 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 			}
 		}
 
-		if len(anteEvents) > 0 && (mode == execModeFinalize || mode == execModeSimulate) {
+		if len(anteEvents) > 0 && policy.AttachAnteEvents {
 			// append the events in the order of occurrence
 			result.Events = append(anteEvents, result.Events...)
 		}
@@ -995,11 +996,12 @@ func (app *BaseApp) RunTx(mode sdk.ExecMode, txBytes []byte, tx sdk.Tx, txIndex 
 }
 
 // runMsgs iterates through a list of messages and executes them with the provided
-// Context and execution mode. Messages will only be executed during simulation
-// and DeliverTx. An error is returned if any single message fails or if a
-// Handler does not exist for a given message route. Otherwise, a reference to a
-// Result is returned. The caller must not commit state if an error is returned.
-func (app *BaseApp) runMsgs(ctx sdk.Context, msgs []sdk.Msg, msgsV2 []protov2.Message, mode sdk.ExecMode) (*sdk.Result, error) {
+// Context. Messages are only executed when the mode's policy allows it
+// (simulation and Finalize). An error is returned if any single message fails
+// or if a Handler does not exist for a given message route. Otherwise, a
+// reference to a Result is returned. The caller must not commit state if an
+// error is returned.
+func (app *BaseApp) runMsgs(ctx sdk.Context, msgs []sdk.Msg, msgsV2 []protov2.Message, policy ExecModePolicy) (*sdk.Result, error) {
 	ctx, span := ctx.StartSpan(tracer, "runMsgs")
 	defer span.End()
 
@@ -1008,7 +1010,7 @@ func (app *BaseApp) runMsgs(ctx sdk.Context, msgs []sdk.Msg, msgsV2 []protov2.Me
 
 	// NOTE: GasWanted is determined by the AnteHandler and GasUsed by the GasMeter.
 	for i, msg := range msgs {
-		if mode != execModeFinalize && mode != execModeSimulate {
+		if !policy.ExecuteMsgs {
 			break
 		}
 
