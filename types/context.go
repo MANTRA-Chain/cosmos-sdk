@@ -20,14 +20,42 @@ import (
 type ExecMode uint8
 
 // All possible execution modes.
+//
+// The ExecMode stored on a Context tells handlers what the current execution
+// is for. Transactions are only executed in the Check, ReCheck, Simulate,
+// PrepareProposal, ProcessProposal and Finalize modes; the vote-extension modes
+// only tag contexts passed to ExtendVote/VerifyVoteExtension handlers. The
+// authoritative per-mode transaction behaviour lives in BaseApp's policy table
+// (baseapp/exec_mode.go).
 const (
+	// ExecModeCheck is a new transaction being validated for mempool admission
+	// (ABCI CheckTx, type New). The ante handler runs; messages are not
+	// executed.
 	ExecModeCheck ExecMode = iota
+	// ExecModeReCheck is a mempool transaction being re-validated after a
+	// commit (ABCI CheckTx, type Recheck). Like ExecModeCheck, but stateless
+	// validation is skipped and an ante failure evicts the tx from the mempool.
 	ExecModeReCheck
+	// ExecModeSimulate is a dry-run gas estimation. Ante, message and post
+	// handlers all run against a throwaway state branch that is never committed.
 	ExecModeSimulate
+	// ExecModePrepareProposal is a transaction being verified while the proposer
+	// builds a block (ABCI PrepareProposal). The ante handler runs; messages
+	// are not executed.
 	ExecModePrepareProposal
+	// ExecModeProcessProposal is a transaction being verified while validating a
+	// proposed block (ABCI ProcessProposal). Same transaction semantics as
+	// ExecModePrepareProposal.
 	ExecModeProcessProposal
+	// ExecModeVoteExtension tags a Context passed to the ExtendVote handler. No
+	// transaction execution happens in this mode.
 	ExecModeVoteExtension
+	// ExecModeVerifyVoteExtension tags a Context passed to the
+	// VerifyVoteExtension handler. No transaction execution happens in this mode.
 	ExecModeVerifyVoteExtension
+	// ExecModeFinalize is a transaction being executed in a block (ABCI
+	// FinalizeBlock). Ante, message and post handlers run, and state changes are
+	// committed if the transaction succeeds.
 	ExecModeFinalize
 )
 
@@ -55,6 +83,7 @@ type Context struct {
 	blockGasMeter        storetypes.GasMeter
 	checkTx              bool
 	recheckTx            bool // if recheckTx == true, then checkTx must also be true
+	initialBlock         bool // whether CheckTx is running before the first block has committed
 	sigverifyTx          bool // when run simulation, because the private key corresponding to the account in the genesis.json randomly generated, we must skip the sigverify.
 	execMode             ExecMode
 	minGasPrice          DecCoins
@@ -99,6 +128,7 @@ func (c Context) GasMeter() storetypes.GasMeter                 { return c.gasMe
 func (c Context) BlockGasMeter() storetypes.GasMeter            { return c.blockGasMeter }
 func (c Context) IsCheckTx() bool                               { return c.checkTx }
 func (c Context) IsReCheckTx() bool                             { return c.recheckTx }
+func (c Context) IsInitialBlock() bool                          { return c.initialBlock }
 func (c Context) IsSigverifyTx() bool                           { return c.sigverifyTx }
 func (c Context) ExecMode() ExecMode                            { return c.execMode }
 func (c Context) MinGasPrices() DecCoins                        { return c.minGasPrice }
@@ -282,6 +312,12 @@ func (c Context) WithIsReCheckTx(isRecheckTx bool) Context {
 	}
 	c.recheckTx = isRecheckTx
 	c.execMode = ExecModeReCheck
+	return c
+}
+
+// WithIsInitialBlock returns a Context identifying CheckTx before the first block commits.
+func (c Context) WithIsInitialBlock(initialBlock bool) Context {
+	c.initialBlock = initialBlock
 	return c
 }
 
