@@ -40,15 +40,21 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Breaking Changes
 
+* (client/keys) [#26872](https://github.com/cosmos/cosmos-sdk/pull/26872) `keys add --key-type ml_dsa_65` now derives keys with PQHD by default and requires a 24-word mnemonic. Pass `--legacy-bip44` to opt out, which is required to recover `ml_dsa_65` keys created by v0.55; it prints a warning that the key shares the BIP44 index space with secp256k1 keys. The unreleased `--bip85` flag is removed. See `UPGRADING.md`.
+
 ### State Machine Breaking
 
 ### Features
+
+* (crypto/hd) [#26872](https://github.com/cosmos/cosmos-sdk/pull/26872) Add experimental PQHD BIP85/SHAKE256 derivation for ML-DSA-65 account keys from a 24-word mnemonic, pinned to the pre-v1 family-block registry (scheme 201). Coin-type/account/index separation and NFKD passphrases (without whitespace trimming) match PQHD. Earlier unreleased `--bip85` keys, including scheme-3 draft keys, are incompatible; see `UPGRADING.md`.
+* (crypto/hd) [#26872](https://github.com/cosmos/cosmos-sdk/pull/26872) Add `hd.AccountKeyDerivations`, which lists every derivation (PQHD scheme 201, BIP44 secp256k1, BIP44 ML-DSA-65) a wallet must try when restoring an account from a mnemonic, and document the restore procedure.
 
 ### Improvements
 
 ### Bug Fixes
 
 * (client/tx) [#26759](https://github.com/cosmos/cosmos-sdk/issues/26759) Populate the multisig bit array in simulation txs so `--gas auto` works for multisig senders.
+* (client/keys) [#26872](https://github.com/cosmos/cosmos-sdk/pull/26872) Preserve the existing key when a confirmed `keys add` overwrite fails, regardless of key type. Reject multisig replacements that include the key being replaced.
 
 ### Deprecated
 
@@ -56,6 +62,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Bug Fixes
 
+* (client/keys) [#26872](https://github.com/cosmos/cosmos-sdk/pull/26872) Preserve the existing key when a confirmed `keys add` overwrite fails, regardless of key type. Reject multisig replacements that include the key being replaced.
 * (x/auth) [GHSA-m5cv-cwvp-25hg](https://github.com/cosmos/cosmos-sdk/security/advisories/GHSA-m5cv-cwvp-25hg) Reject transactions during `CheckTx` and `ReCheckTx` whose `timeout_height` or `timeout_timestamp` equals the last committed block height or time, preventing expired transactions from filling subsequent blocks without paying fees.
 
 ## [v0.55.1](https://github.com/cosmos/cosmos-sdk/releases/tag/v0.55.1) - 2026-11-13
