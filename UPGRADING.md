@@ -1,5 +1,40 @@
 # Upgrade Reference
 
+## Unreleased: ml_dsa_65 keys use PQHD derivation by default
+
+`keys add --key-type ml_dsa_65` now derives keys with the draft PQHD scheme instead of the
+BIP44 path shared with `secp256k1` keys. It derives
+`m/83696968'/505153'/coin_type'/201'/account'/index'`, then applies SHAKE256 to all
+64 bytes of BIP85 entropy to obtain the 32-byte key-generation seed. PQHD requires a
+24-word mnemonic, and its BIP39 passphrase whitespace is preserved.
+
+**Recovering `ml_dsa_65` keys created by v0.55 requires `--legacy-bip44`.** Without it, the
+same mnemonic derives a different key and address:
+
+```bash
+simd keys add mykey --key-type ml_dsa_65 --legacy-bip44 --recover
+```
+
+`--legacy-bip44` prints a warning, because such keys share the BIP44 index space with
+`secp256k1` keys. Create new post-quantum keys without it. Stored private keys continue to
+sign unchanged; no funds or accounts are migrated. `secp256k1` derivation is unchanged.
+This is not a consensus change.
+
+The unreleased `--bip85` flag is removed; PQHD is now the default. Keys from earlier
+unreleased drafts (the SDK-local path, direct BIP85-HMAC truncation, and the scheme-3
+SHAKE256 draft) cannot be recovered by this derivation, and there is no automatic fallback.
+
+Go code that calls `keyring.NewAccount` or `NewMnemonic` with `hd.MlDsa65` keeps the BIP44
+derivation; pass `hd.MlDsa65BIP85` with a path from `hd.CreateMlDsa65BIP85Path` for PQHD.
+Wallets restoring accounts from a mnemonic should try every entry of
+`hd.AccountKeyDerivations`.
+
+PQHD is pre-v1. See the
+[keyring guide](docs/docs/user/run-node/00-keyring.md#post-quantum-keys-from-a-24-word-mnemonic)
+for the pinned upstream revision, recovery inputs, and security limitations.
+
+## Upgrading from v0.54.x
+
 This document provides a reference for upgrading from `v0.54.x` to `v0.55.x` of Cosmos SDK. If you are upgrading directly from `v0.53.x`, see [Upgrading from v0.53.x](#upgrading-from-v053x) after reading the breaking changes below.
 
 Upgrade to Cosmos SDK `v0.55.2` or later. `v0.55.0` is retracted, and `v0.55.2` is the current security release.
@@ -29,6 +64,8 @@ The headline changes in this release are the removal of three legacy surfaces (`
 * [Behavior Changes Affecting Dapps and Indexers](#behavior-changes-affecting-dapps-and-indexers)
 * [x/feegrant (v0.55.1)](#xfeegrant-v0551)
     * [Fee Allowance Queue Migration](#fee-allowance-queue-migration)
+* [x/auth/vesting (unreleased)](#xauthvesting-unreleased)
+    * [Periodic Vesting Overflow Check](#periodic-vesting-overflow-check)
 
 ## Breaking Changes
 
@@ -308,3 +345,9 @@ Chains that started on v0.54 or later are not affected, and grants without an ex
 The feegrant consensus version goes from 2 to 3. `Migrate2to3` runs through `RunMigrations` in the upgrade handler and rewrites every queue entry that has an empty value to an encoded `true`. Entries that already store a value stay unchanged. The v1 → v2 migration now writes an encoded `true` as well.
 
 Affected chains must run this migration before the earliest empty-valued entry expires.
+
+## x/auth/vesting (unreleased)
+
+### Periodic Vesting Overflow Check
+
+`PeriodicVestingAccount.Validate` now checks for int64 overflow after each period length is added ([#26987](https://github.com/cosmos/cosmos-sdk/pull/26987)). Before, period lengths that summed past 2^64 could wrap back to an end time just after the start time and pass validation, so every coin vested almost at once. `MsgCreatePeriodicVestingAccount` with such periods used to succeed and now fails, so all nodes must switch at the same height through a coordinated upgrade. No store migration is needed. Accounts already in state are not touched, but `ValidateGenesis` rejects them, so an exported genesis that contains one fails validation.
