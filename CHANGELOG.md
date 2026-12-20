@@ -53,6 +53,8 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Improvements
 
+* (client/tx) [#27090](https://github.com/cosmos/cosmos-sdk/pull/27090) Txs signed for broadcast and `tx multisign` txs leave out a pubkey over 256 bytes, such as an ML-DSA-65 one, that the signer's account stores, and the app-side mempools take the signer of a signature without a pubkey from `GetSigners`.
+
 ### Bug Fixes
 
 * (client/tx) [#26759](https://github.com/cosmos/cosmos-sdk/issues/26759) Populate the multisig bit array in simulation txs so `--gas auto` works for multisig senders.
