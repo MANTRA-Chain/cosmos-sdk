@@ -45,7 +45,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 ### State Machine Breaking
 
 * (x/auth/vesting) [#26987](https://github.com/cosmos/cosmos-sdk/pull/26987) Check for int64 overflow after each period length in `PeriodicVestingAccount.Validate`, so period lengths that wrap past the start time (e.g. `[MaxInt64, MaxInt64, 3]`) are rejected instead of producing an account that fully vests right after it starts. `MsgCreatePeriodicVestingAccount` txs with such periods now fail.
-* (x/auth) [#27088](https://github.com/cosmos/cosmos-sdk/pull/27088) Lower the gas of every tx: the signature decorators load each signer account once, and an account whose pubkey is over 256 bytes, such as an ML-DSA-65 one, keeps its sequence in a separate store.
+* (x/auth) [#27088](https://github.com/cosmos/cosmos-sdk/pull/27088) Lower the gas of every tx: the signature decorators load each signer account once, an account write keeps the index entry of an unchanged account number, and an account whose pubkey is over 256 bytes, such as an ML-DSA-65 one, keeps its sequence in a separate store.
 
 ### Features
 
