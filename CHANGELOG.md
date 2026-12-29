@@ -40,6 +40,7 @@ Ref: https://keepachangelog.com/en/1.0.0/
 
 ### Bug Fixes
 
+* (x/auth/tx) [#27126](https://github.com/cosmos/cosmos-sdk/pull/27126) Run identical `GetTxsEvent` requests as one search and at most 
 * (x/auth) [GHSA-m5cv-cwvp-25hg](https://github.com/cosmos/cosmos-sdk/security/advisories/GHSA-m5cv-cwvp-25hg) Reject transactions during `CheckTx` and `ReCheckTx` whose `timeout_height` or `timeout_timestamp` equals the last committed block height or time, preventing expired transactions from filling subsequent blocks without paying fees.
 
 ## [v0.53.8](https://github.com/cosmos/cosmos-sdk/releases/tag/v0.53.8) - 2026-07-27
