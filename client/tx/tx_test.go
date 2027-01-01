@@ -14,7 +14,9 @@ import (
 	codectypes "github.com/cosmos/cosmos-sdk/codec/types"
 	"github.com/cosmos/cosmos-sdk/crypto/hd"
 	"github.com/cosmos/cosmos-sdk/crypto/keyring"
+	kmultisig "github.com/cosmos/cosmos-sdk/crypto/keys/multisig"
 	cryptotypes "github.com/cosmos/cosmos-sdk/crypto/types"
+	storetypes "github.com/cosmos/cosmos-sdk/store/v2/types"
 	"github.com/cosmos/cosmos-sdk/testutil/testdata"
 	sdk "github.com/cosmos/cosmos-sdk/types"
 	moduletestutil "github.com/cosmos/cosmos-sdk/types/module/testutil"
@@ -23,6 +25,7 @@ import (
 	ante "github.com/cosmos/cosmos-sdk/x/auth/ante"
 	"github.com/cosmos/cosmos-sdk/x/auth/signing"
 	authtx "github.com/cosmos/cosmos-sdk/x/auth/tx"
+	authtypes "github.com/cosmos/cosmos-sdk/x/auth/types"
 	banktypes "github.com/cosmos/cosmos-sdk/x/bank/types"
 )
 
@@ -128,6 +131,54 @@ func TestBuildSimTx(t *testing.T) {
 	bz, err := txf.BuildSimTx(msg)
 	require.NoError(t, err)
 	require.NotNil(t, bz)
+}
+
+func TestBuildSimTxMultisig(t *testing.T) {
+	encodingConfig := moduletestutil.MakeTestEncodingConfig()
+	banktypes.RegisterInterfaces(encodingConfig.InterfaceRegistry)
+	cdc := codec.NewProtoCodec(encodingConfig.InterfaceRegistry)
+	txCfg := authtx.NewTxConfig(cdc, authtx.DefaultSignModes)
+
+	defaultSignMode, err := signing.APISignModeToInternal(txCfg.SignModeHandler().DefaultMode())
+	require.NoError(t, err)
+
+	kb, err := keyring.New(t.Name(), "test", t.TempDir(), nil, cdc)
+	require.NoError(t, err)
+
+	path := hd.CreateHDPath(118, 0, 0).String()
+	pubKeys := make([]cryptotypes.PubKey, 3)
+	for i := range pubKeys {
+		record, _, err := kb.NewMnemonic(fmt.Sprintf("test_key%d", i), keyring.English, path, keyring.DefaultBIP39Passphrase, hd.Secp256k1)
+		require.NoError(t, err)
+		pubKeys[i], err = record.GetPubKey()
+		require.NoError(t, err)
+	}
+
+	multisigPk := kmultisig.NewLegacyAminoPubKey(2, pubKeys)
+	_, err = kb.SaveMultisig("multi", multisigPk)
+	require.NoError(t, err)
+
+	txf := mockTxFactory(txCfg).
+		WithSignMode(defaultSignMode).
+		WithKeybase(kb).
+		WithFromName("multi").
+		WithSimulateAndExecute(true)
+
+	msg := banktypes.NewMsgSend(sdk.AccAddress(multisigPk.Address()), sdk.AccAddress("to"), nil)
+	bz, err := txf.BuildSimTx(msg)
+	require.NoError(t, err)
+	require.NotNil(t, bz)
+
+	simTx, err := txCfg.TxDecoder()(bz)
+	require.NoError(t, err)
+
+	sigs, err := simTx.(signing.SigVerifiableTx).GetSignaturesV2()
+	require.NoError(t, err)
+	require.Len(t, sigs, 1)
+
+	require.NoError(t, ante.DefaultSigVerificationGasConsumer(
+		storetypes.NewInfiniteGasMeter(), sigs[0], authtypes.DefaultParams(),
+	))
 }
 
 func TestBuildUnsignedTx(t *testing.T) {
@@ -236,9 +287,15 @@ func TestSign(t *testing.T) {
 	k2, err := kb.NewAccount(from2, seed, "", path, hd.Secp256k1)
 	requireT.NoError(err)
 
+	from3 := "test_key3"
+	k3, _, err := kb.NewMnemonic(from3, keyring.English, path, keyring.DefaultBIP39Passphrase, hd.MlDsa65)
+	requireT.NoError(err)
+
 	pubKey1, err := k1.GetPubKey()
 	requireT.NoError(err)
 	pubKey2, err := k2.GetPubKey()
+	requireT.NoError(err)
+	pubKey3, err := k3.GetPubKey()
 	requireT.NoError(err)
 	requireT.NotEqual(pubKey1.Bytes(), pubKey2.Bytes())
 	t.Log("Pub keys:", pubKey1, pubKey2)
@@ -249,6 +306,9 @@ func TestSign(t *testing.T) {
 		WithSignMode(signingtypes.SignMode_SIGN_MODE_DIRECT)
 	txfAmino := txfDirect.
 		WithSignMode(signingtypes.SignMode_SIGN_MODE_LEGACY_AMINO_JSON)
+	// the signer's account stores a pubkey
+	txfStored1, txfStored3 := txfDirect, txfDirect
+	txfStored1.storedPubKey, txfStored3.storedPubKey = pubKey1, pubKey3
 	addr1, err := k1.GetAddress()
 	requireT.NoError(err)
 	addr2, err := k2.GetAddress()
@@ -346,6 +406,26 @@ func TestSign(t *testing.T) {
 			[]cryptotypes.PubKey{pubKey1},
 			nil,
 		},
+
+		/**** test a pubkey the signer's account stores ****/
+		{
+			"stored: should leave out a large pubkey",
+			txfStored3, txbSimple, from3, true,
+			[]cryptotypes.PubKey{nil},
+			nil,
+		},
+		{
+			"stored: should carry a small pubkey",
+			txfStored1, txbSimple, from1, true,
+			[]cryptotypes.PubKey{pubKey1},
+			nil,
+		},
+		{
+			"stored: should carry another pubkey",
+			txfStored1, txbSimple, from3, true,
+			[]cryptotypes.PubKey{pubKey3},
+			nil,
+		},
 	}
 
 	var prevSigs []signingtypes.SignatureV2
@@ -364,6 +444,17 @@ func TestSign(t *testing.T) {
 			}
 		})
 	}
+
+	// the simulated tx leaves the pubkey out as the signed one does
+	bz, err := txfStored3.WithFromName(from3).WithSimulateAndExecute(true).BuildSimTx(msg2)
+	requireT.NoError(err)
+	var (
+		raw      txtypes.TxRaw
+		authInfo txtypes.AuthInfo
+	)
+	requireT.NoError(cdc.Unmarshal(bz, &raw))
+	requireT.NoError(cdc.Unmarshal(raw.AuthInfoBytes, &authInfo))
+	requireT.Nil(authInfo.SignerInfos[0].PublicKey)
 }
 
 func TestPreprocessHook(t *testing.T) {
@@ -431,6 +522,10 @@ func testSigners(require *require.Assertions, tr signing.Tx, pks ...cryptotypes.
 	require.NoError(err)
 	require.Len(sigs, len(pks))
 	for i := range pks {
+		if pks[i] == nil {
+			require.Nil(sigs[i].PubKey)
+			continue
+		}
 		require.True(sigs[i].PubKey.Equals(pks[i]), "Signature is signed with a wrong pubkey. Got: %s, expected: %s", sigs[i].PubKey, pks[i])
 	}
 	return sigs
